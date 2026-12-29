@@ -1,0 +1,25 @@
+FreeClipSpatial — Third-Party Notices & Attribution
+===================================================
+
+1. Sources/SpatialEngine/
+   Derived from yukij3/atmos-control (https://github.com/yukij3/atmos-control)
+   Copyright (c) 2026 dmitrijtretakov
+   Licensed under the MIT License.
+   Full license text: THIRD_PARTY_LICENSES/atmos-control-MIT.txt
+
+   Modifications in this repository:
+   - Added public `SpatialEngine.setHeadPose(yaw:pitch:roll:)` to drive
+     AUSpatialMixer global head-orientation parameters (19, 20, 21) from
+     external IMU sensors.
+
+2. Clean-Room Protocol Implementations (Sources/FreeClipSPP/, Sources/FreeClipOTA/)
+   Written 100% from scratch in Swift without copying source code from GPL-3.0
+   projects. Protocol field observations and community research acknowledged:
+   - melianmiko/OpenFreebuds (Huawei SPP 0x5A framing & CRC16-XMODEM reference)
+   - ByteJuno/HuaweiPods-ColorOS (2B A7 / 2B 58 / 2B 59 & AAM16 axis mapping reference)
+   - yuxqiu/headup (MIT, earbud quaternion head-tracking reference)
+
+3. No Proprietary Binaries
+   This repository contains NO Huawei firmware images, NO APK binaries, and NO
+   proprietary HRTF assets. Audio rendering uses macOS built-in AudioToolbox
+   (AUSpatialMixer) and CoreAudio (ProcessTap).

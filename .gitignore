@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+dist/
+*.xcodeproj
+.DS_Store
+firmware/
+*.zip
+*.bin
+*.apk
+*.txt
+!THIRD_PARTY_LICENSES/*.txt
