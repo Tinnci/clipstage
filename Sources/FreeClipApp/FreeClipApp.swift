@@ -27,9 +27,9 @@ struct FreeClipSpatialApp: App {
 
     private var menuBarSymbolName: String {
         if controller.staleChannelWarning {
-            return "earbuds.badge.exclamationmark"
+            return "exclamationmark.triangle.fill"
         }
-        return controller.spatialEnabled ? "spatial.audio" : "earbuds"
+        return controller.spatialEnabled ? "dot.radiowaves.left.and.right" : "earbuds"
     }
 }
 
