@@ -25,6 +25,7 @@ private struct ClipStagePopoverView: View {
     @Bindable var controller: AppController
     @State private var showAdvanced = false
     @State private var showOTA = false
+    @State private var showLogs = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -32,6 +33,7 @@ private struct ClipStagePopoverView: View {
             batteryCapsuleRow
             soundstageRadarCard
             controlsCard
+            diagnosticsSection
             firmwareFooterSection
         }
         .padding(14)
@@ -243,6 +245,82 @@ private struct ClipStagePopoverView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
         )
+    }
+
+    // MARK: Diagnostics & Observability
+
+    private var diagnosticsSection: some View {
+        DisclosureGroup(isExpanded: $showLogs) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text(String(format: "dt %.1fms", controller.transportMetrics.avgSampleIntervalMs))
+                    Text("gaps \(controller.transportMetrics.imuSeqGaps)")
+                        .foregroundStyle(controller.transportMetrics.imuSeqGaps > 0 ? .orange : .secondary)
+                    Text("rx \(controller.transportMetrics.rxBytes)B")
+                    Spacer()
+                    Text("ring \(controller.ringFill)")
+                }
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(controller.recentLogs.suffix(30).reversed()) { entry in
+                            Text(entry.formattedLine)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(logColor(entry.level))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .frame(height: 92)
+                .padding(6)
+                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+
+                HStack(spacing: 8) {
+                    Button("Copy Logs") { controller.copyLogsToClipboard() }
+                        .controlSize(.mini)
+                    Button("Refresh") { controller.refreshDiagnostics() }
+                        .controlSize(.mini)
+                    Button("Clear") { controller.clearLogs() }
+                        .controlSize(.mini)
+                    Spacer()
+                    Text("OSLog · JSONL")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack {
+                Text("Diagnostics & Logs")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Text("\(controller.transportMetrics.framesValid) frames")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: showLogs) { _, open in
+            if open { controller.refreshDiagnostics() }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+        )
+    }
+
+    private func logColor(_ level: ClipLogLevel) -> Color {
+        switch level {
+        case .debug:   return .secondary
+        case .info:    return .primary.opacity(0.85)
+        case .warning: return .orange
+        case .error:   return .red
+        }
     }
 
     // MARK: Firmware Footer

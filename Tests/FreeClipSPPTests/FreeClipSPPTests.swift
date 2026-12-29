@@ -81,4 +81,18 @@ struct FreeClipSPPTests {
         let p2 = proc.process(s2)
         #expect(abs(p2.yaw - 45.0) < 0.5)
     }
+
+    @Test("ClipStageLog records structured entries in ring buffer")
+    func structuredLoggingRingBuffer() {
+        ClipStageLog.shared.clear()
+        ClipStageLog.shared.info(.spp, "test-spp-connected")
+        ClipStageLog.shared.warn(.imu, "test-imu-busy")
+        let entries = ClipStageLog.shared.recentEntries(limit: 10)
+        #expect(entries.count == 2)
+        #expect(entries[0].category == .spp)
+        #expect(entries[0].level == .info)
+        #expect(entries[1].category == .imu)
+        #expect(entries[1].level == .warning)
+        #expect(entries[1].formattedLine.contains("[WARN] [imu] test-imu-busy"))
+    }
 }

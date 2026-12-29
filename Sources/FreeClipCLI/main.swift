@@ -70,6 +70,9 @@ func argValue(_ flag: String, in args: [String]) -> String? {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
+if args.contains("--verbose") {
+    ClipStageLog.shared.echoToStdout = true
+}
 guard let sub = args.first else {
     printUsage()
     exit(0)
@@ -157,9 +160,19 @@ case "spatial":
         spp.startIMUStreaming()
         print("FreeClip Spatial Audio running (Ctrl-C to stop)...")
         let start = Date()
+        var lastTick = Date()
         while !shouldQuit {
             if seconds > 0 && Date().timeIntervalSince(start) >= seconds { break }
             usleep(200_000)
+            if Date().timeIntervalSince(lastTick) >= 1.0 {
+                lastTick = Date()
+                let st = engine.pollState()
+                let m = spp.metrics
+                let pk = max(st.peakL, st.peakR)
+                let pkDb = pk > 0 ? 20.0 * log10(Double(pk)) : -120.0
+                print(String(format: "[telemetry] imu=%llu gaps=%llu dt=%.1fms ring=%llu peak=%.1fdBFS",
+                             m.imuSamples, m.imuSeqGaps, m.avgSampleIntervalMs, st.ringFill, pkDb))
+            }
         }
         spp.disconnect()
         engine.stop()

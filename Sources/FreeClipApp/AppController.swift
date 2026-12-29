@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 import FreeClipOTA
@@ -24,6 +25,9 @@ final class AppController {
     var imuAckStatus = "—"
     var pose = HeadPoseDegrees()
     var peakDB: Double = -120
+    var ringFill: UInt64 = 0
+    var transportMetrics = FreeClipTransportMetrics()
+    var recentLogs: [ClipLogEntry] = []
 
     // Tuning parameters
     var algorithm: SpatAlgorithm = .hrtfHQ {
@@ -73,6 +77,29 @@ final class AppController {
         self.spp.delegate = b
         self.poseProcessor.useAAM16Mapping = true
         self.poseProcessor.smoothingAlpha = smoothingAlpha
+        self.engine.logger = { msg in
+            ClipStageLog.shared.info(.spatial, msg)
+        }
+        ClipStageLog.shared.info(.ui, "ClipStage initialized (log sink: \(ClipStageLog.shared.logFilePath))")
+        self.recentLogs = ClipStageLog.shared.recentEntries(limit: 80)
+    }
+
+    func copyLogsToClipboard() {
+        let text = ClipStageLog.shared.exportText()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        ClipStageLog.shared.info(.ui, "Copied \(recentLogs.count) log lines to clipboard")
+        refreshDiagnostics()
+    }
+
+    func clearLogs() {
+        ClipStageLog.shared.clear()
+        recentLogs = []
+    }
+
+    func refreshDiagnostics() {
+        transportMetrics = spp.metrics
+        recentLogs = ClipStageLog.shared.recentEntries(limit: 80)
     }
 
     // MARK: - SPP Actions
@@ -136,6 +163,7 @@ final class AppController {
             self.spatialEnabled = true
             self.bridge?.setActive(spatial: true, headTracking: headTrackingEnabled)
             self.statusMessage = "Spatial Audio active (AUSpatialMixer)"
+            ClipStageLog.shared.info(.spatial, "SpatialEngine started (algo=\(algorithm.label), reverb=\(reverbEnabled ? Int(reverbBlend) : 0)%)")
             startTelemetryTimer()
             if !isConnected {
                 connectFreeClip()
@@ -146,7 +174,9 @@ final class AppController {
             }
         } catch {
             tap.stop()
+            ClipStageLog.shared.error(.spatial, "SpatialEngine start failed: \(error)")
             statusMessage = "Spatial start failed: \(error)"
+            refreshDiagnostics()
         }
     }
 
@@ -225,10 +255,14 @@ final class AppController {
         telemetryTimer?.invalidate()
         telemetryTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.spatialEnabled else { return }
+                guard let self else { return }
+                self.transportMetrics = self.spp.metrics
+                self.recentLogs = ClipStageLog.shared.recentEntries(limit: 80)
+                guard self.spatialEnabled else { return }
                 let s = self.engine.pollState()
                 let pk = max(s.peakL, s.peakR)
                 self.peakDB = pk > 0 ? 20.0 * log10(Double(pk)) : -120.0
+                self.ringFill = s.ringFill
             }
         }
     }
