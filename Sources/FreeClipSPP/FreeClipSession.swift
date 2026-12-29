@@ -32,6 +32,7 @@ public final class FreeClipSession: @unchecked Sendable {
     private var fd: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var retryTimer: DispatchSourceTimer?
+    private var rxWatchdogTimer: DispatchSourceTimer?
     private var rxBuffer = Data()
     private var imuWanted = false
     private var imuConfirmed = false
@@ -123,6 +124,7 @@ public final class FreeClipSession: @unchecked Sendable {
             }
             self.readSource = src
             src.resume()
+            self.armRxWatchdogLocked()
         }
 
         ClipStageLog.shared.info(.spp, "Connected serial port \(resolved)")
@@ -133,9 +135,22 @@ public final class FreeClipSession: @unchecked Sendable {
 
     public func disconnect() {
         queue.sync {
+            let hadSession = (self.fd >= 0)
             if self.imuWanted || self.imuConfirmed {
                 self.writeLocked(HuaweiSPP.imuControlPacket(enabled: false))
                 self.writeLocked(HuaweiSPP.spatialStatusPacket(state: 0))
+            }
+            if hadSession {
+                self.metricsLock.lock()
+                let m = self._metrics
+                self.metricsLock.unlock()
+                let ackStr = m.lastAckCode.map(String.init) ?? "none"
+                ClipStageLog.shared.info(
+                    .spp,
+                    String(format: "Session closed (%@): rx=%lluB tx=%lluB frames=%llu crcErr=%llu rxTimeouts=%llu imu=%llu gaps=%llu dt=%.1fms ack=%@",
+                           self.portPath, m.rxBytes, m.txBytes, m.framesValid, m.crcFailures,
+                           m.rxSilenceTimeouts, m.imuSamples, m.imuSeqGaps, m.avgSampleIntervalMs, ackStr)
+                )
             }
             self.cleanupLocked()
         }
@@ -191,6 +206,8 @@ public final class FreeClipSession: @unchecked Sendable {
     private func cleanupLocked() {
         retryTimer?.cancel()
         retryTimer = nil
+        rxWatchdogTimer?.cancel()
+        rxWatchdogTimer = nil
         if let src = readSource {
             src.cancel()
             readSource = nil
@@ -202,8 +219,34 @@ public final class FreeClipSession: @unchecked Sendable {
         imuConfirmed = false
     }
 
+    private func armRxWatchdogLocked() {
+        rxWatchdogTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(1500))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.fd >= 0 else { return }
+            self.metricsLock.lock()
+            let rx = self._metrics.rxBytes
+            if rx == 0 {
+                self._metrics.rxSilenceTimeouts += 1
+            }
+            self.metricsLock.unlock()
+            if rx == 0 {
+                ClipStageLog.shared.warn(
+                    .spp,
+                    "No RX bytes after 1.5s on \(self.portPath) — macOS SPP channel may be stale; reconnect earbuds or run: sudo killall bluetoothd"
+                )
+            }
+            self.rxWatchdogTimer?.cancel()
+            self.rxWatchdogTimer = nil
+        }
+        rxWatchdogTimer = timer
+        timer.resume()
+    }
+
     private func writeLocked(_ packet: Data) {
         guard fd >= 0 else { return }
+        let cmdLabel = packet.count >= 6 ? String(format: "%02x%02x", packet[4], packet[5]) : "raw"
         let written = packet.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return -1 }
             return write(fd, base, packet.count)
@@ -212,6 +255,10 @@ public final class FreeClipSession: @unchecked Sendable {
             metricsLock.lock()
             _metrics.txBytes += UInt64(written)
             metricsLock.unlock()
+            ClipStageLog.shared.debug(.spp, "TX cmd=\(cmdLabel) (\(written)B)")
+        } else {
+            let err = errno
+            ClipStageLog.shared.error(.spp, "TX failed cmd=\(cmdLabel): \(String(cString: strerror(err))) (\(err))")
         }
     }
 
@@ -253,7 +300,15 @@ public final class FreeClipSession: @unchecked Sendable {
             _metrics.rxBytes += UInt64(n)
             metricsLock.unlock()
             rxBuffer.append(contentsOf: tmp.prefix(n))
-            for frame in HuaweiSPP.extractFrames(from: &rxBuffer) {
+            var crcErrs: UInt64 = 0
+            let frames = HuaweiSPP.extractFrames(from: &rxBuffer, crcFailures: &crcErrs)
+            if crcErrs > 0 {
+                metricsLock.lock()
+                _metrics.crcFailures += crcErrs
+                metricsLock.unlock()
+                ClipStageLog.shared.warn(.spp, "Dropped \(crcErrs) malformed/CRC-failed frame(s)")
+            }
+            for frame in frames {
                 metricsLock.lock()
                 _metrics.framesValid += 1
                 metricsLock.unlock()

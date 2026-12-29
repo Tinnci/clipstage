@@ -82,8 +82,17 @@ struct FreeClipSPPTests {
         #expect(abs(p2.yaw - 45.0) < 0.5)
     }
 
-    @Test("ClipStageLog records structured entries in ring buffer")
+    @Test("ClipStageLog records structured entries in ring buffer without polluting production log")
     func structuredLoggingRingBuffer() {
+        let prevFileLogging = ClipStageLog.shared.fileLoggingEnabled
+        let prevSource = ClipStageLog.shared.source
+        ClipStageLog.shared.fileLoggingEnabled = false
+        ClipStageLog.shared.source = "test"
+        defer {
+            ClipStageLog.shared.fileLoggingEnabled = prevFileLogging
+            ClipStageLog.shared.source = prevSource
+        }
+
         ClipStageLog.shared.clear()
         ClipStageLog.shared.info(.spp, "test-spp-connected")
         ClipStageLog.shared.warn(.imu, "test-imu-busy")
@@ -94,5 +103,15 @@ struct FreeClipSPPTests {
         #expect(entries[1].category == .imu)
         #expect(entries[1].level == .warning)
         #expect(entries[1].formattedLine.contains("[WARN] [imu] test-imu-busy"))
+    }
+
+    @Test("CRC failure counter increments on corrupted frame")
+    func crcFailureCounter() {
+        var bad = HuaweiSPP.readBatteryPacket()
+        bad[bad.count - 1] ^= 0xFF
+        var crcErrors: UInt64 = 0
+        let frames = HuaweiSPP.extractFrames(from: &bad, crcFailures: &crcErrors)
+        #expect(frames.isEmpty)
+        #expect(crcErrors == 1)
     }
 }

@@ -49,7 +49,10 @@ public final class ClipStageLog: @unchecked Sendable {
     private var loggers: [ClipLogCategory: Logger] = [:]
     private var fileHandle: FileHandle?
     private let isoFormatter = ISO8601DateFormatter()
+    private let pid = ProcessInfo.processInfo.processIdentifier
 
+    public var source: String = ProcessInfo.processInfo.processName
+    public var fileLoggingEnabled: Bool = true
     public var echoToStdout: Bool = false
 
     private init() {
@@ -89,9 +92,11 @@ public final class ClipStageLog: @unchecked Sendable {
         if ring.count > capacity {
             ring.removeFirst(ring.count - capacity)
         }
-        let fh = fileHandle
+        let fh = fileLoggingEnabled ? fileHandle : nil
         let logger = loggers[category]
         let echo = echoToStdout
+        let src = source
+        let currentPID = pid
         let tsStr = isoFormatter.string(from: now)
         lock.unlock()
 
@@ -107,7 +112,10 @@ public final class ClipStageLog: @unchecked Sendable {
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "\"", with: "\\\"")
                 .replacingOccurrences(of: "\n", with: "\\n")
-            let jsonLine = "{\"ts\":\"\(tsStr)\",\"level\":\"\(level.rawValue)\",\"cat\":\"\(category.rawValue)\",\"msg\":\"\(escaped)\"}\n"
+            let escapedSrc = src
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let jsonLine = "{\"ts\":\"\(tsStr)\",\"pid\":\(currentPID),\"src\":\"\(escapedSrc)\",\"level\":\"\(level.rawValue)\",\"cat\":\"\(category.rawValue)\",\"msg\":\"\(escaped)\"}\n"
             if let data = jsonLine.data(using: .utf8) {
                 try? fh.write(contentsOf: data)
             }
@@ -146,6 +154,8 @@ public struct FreeClipTransportMetrics: Sendable, Equatable {
     public var rxBytes: UInt64 = 0
     public var txBytes: UInt64 = 0
     public var framesValid: UInt64 = 0
+    public var crcFailures: UInt64 = 0
+    public var rxSilenceTimeouts: UInt64 = 0
     public var imuSamples: UInt64 = 0
     public var imuSeqGaps: UInt64 = 0
     public var imuRetries: Int = 0

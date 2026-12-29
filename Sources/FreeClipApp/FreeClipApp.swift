@@ -6,7 +6,13 @@ import SwiftUI
 
 @main
 struct FreeClipSpatialApp: App {
-    @State private var controller = AppController()
+    @State private var controller: AppController
+
+    init() {
+        ClipStageLog.shared.source = "app"
+        let ctrl = AppController()
+        _controller = State(initialValue: ctrl)
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -252,10 +258,12 @@ private struct ClipStagePopoverView: View {
     private var diagnosticsSection: some View {
         DisclosureGroup(isExpanded: $showLogs) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Text(String(format: "dt %.1fms", controller.transportMetrics.avgSampleIntervalMs))
                     Text("gaps \(controller.transportMetrics.imuSeqGaps)")
                         .foregroundStyle(controller.transportMetrics.imuSeqGaps > 0 ? .orange : .secondary)
+                    Text("crc \(controller.transportMetrics.crcFailures)")
+                        .foregroundStyle(controller.transportMetrics.crcFailures > 0 ? .orange : .secondary)
                     Text("rx \(controller.transportMetrics.rxBytes)B")
                     Spacer()
                     Text("ring \(controller.ringFill)")

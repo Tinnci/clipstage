@@ -105,6 +105,12 @@ public enum HuaweiSPP {
 
     /// Extract all valid CRC-verified frames from a mutable stream buffer.
     public static func extractFrames(from buffer: inout Data) -> [Frame] {
+        var ignoredFailures: UInt64 = 0
+        return extractFrames(from: &buffer, crcFailures: &ignoredFailures)
+    }
+
+    /// Extract all valid CRC-verified frames and count CRC mismatches.
+    public static func extractFrames(from buffer: inout Data, crcFailures: inout UInt64) -> [Frame] {
         var result: [Frame] = []
         while true {
             guard let sofIdx = buffer.firstIndex(of: sof) else {
@@ -130,6 +136,7 @@ public enum HuaweiSPP {
                 result.append(Frame(serviceID: svc, commandID: cmd, tlvs: parseTLVs(payload), raw: candidate))
                 buffer.removeFirst(total)
             } else {
+                crcFailures += 1
                 buffer.removeFirst()
             }
         }
