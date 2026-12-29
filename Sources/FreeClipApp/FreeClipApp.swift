@@ -160,12 +160,14 @@ private struct ClipStagePopoverView: View {
                 .foregroundStyle(.primary.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button("Copy Fix") {
-                controller.copyBluetoothResetCommand()
+            Button(controller.isResettingBluetooth ? "Resetting…" : "Reset BT") {
+                controller.resetBluetoothDaemon()
             }
             .controlSize(.mini)
-            .buttonStyle(.bordered)
-            .help("Copy `sudo killall bluetoothd` to clipboard")
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .disabled(controller.isResettingBluetooth)
+            .help("Restart macOS bluetoothd and reconnect FreeClip")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -441,18 +443,25 @@ private struct ClipStagePopoverView: View {
                 .padding(6)
                 .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button("Copy Logs") { controller.copyLogsToClipboard() }
                         .controlSize(.mini)
                     Button("Clear") { controller.clearLogs() }
                         .controlSize(.mini)
+                    Button(controller.isResettingBluetooth ? "Resetting…" : "Reset BT") {
+                        controller.resetBluetoothDaemon()
+                    }
+                    .controlSize(.mini)
+                    .disabled(controller.isResettingBluetooth)
+                    .help("Restart macOS bluetoothd and reconnect FreeClip")
                     Spacer()
-                    Toggle("Launch at Login", isOn: Binding(
+                    Toggle("Login", isOn: Binding(
                         get: { controller.launchAtLogin },
                         set: { controller.setLaunchAtLogin($0) }
                     ))
                     .toggleStyle(.checkbox)
                     .font(.caption2)
+                    .help("Launch ClipStage at Login")
                 }
             }
             .padding(11)

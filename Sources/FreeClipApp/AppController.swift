@@ -15,6 +15,7 @@ final class AppController {
     var portPath = ""
     var statusMessage = "Ready"
     var staleChannelWarning = false
+    var isResettingBluetooth = false
     var deviceInfo = FreeClipDeviceInfo()
     var battery = FreeClipBattery()
     var wearState = FreeClipWearState()
@@ -187,6 +188,94 @@ final class AppController {
         NSPasteboard.general.setString("sudo killall bluetoothd", forType: .string)
         statusMessage = "Copied: sudo killall bluetoothd"
         ClipStageLog.shared.info(.ui, "Copied bluetoothd reset command to clipboard")
+    }
+
+    /// Restart macOS bluetoothd via native admin authorization dialog (Touch ID / password),
+    /// then automatically reconnect FreeClip (if blueutil is available) and reopen SPP.
+    func resetBluetoothDaemon() {
+        guard !isResettingBluetooth else { return }
+        isResettingBluetooth = true
+        let wasSpatial = spatialEnabled
+        if wasSpatial {
+            stopSpatial()
+        }
+        disconnectFreeClip()
+        statusMessage = "Resetting bluetoothd…"
+        ClipStageLog.shared.warn(.spp, "User requested bluetoothd reset via macOS admin dialog")
+
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (ok: Bool, message: String) in
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                proc.arguments = [
+                    "-e",
+                    "do shell script \"killall bluetoothd\" with administrator privileges",
+                ]
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                } catch {
+                    return (false, "Failed to invoke osascript: \(error.localizedDescription)")
+                }
+                guard proc.terminationStatus == 0 else {
+                    let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (false, errText.isEmpty ? "Authorization cancelled" : errText)
+                }
+
+                // Wait for launchd to respawn bluetoothd
+                try? await Task.sleep(for: .seconds(4))
+
+                // Optional: auto-reconnect paired FreeClip via blueutil if installed
+                let blueutilPaths = ["/opt/homebrew/bin/blueutil", "/usr/local/bin/blueutil"]
+                if let blueutil = blueutilPaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+                    let listProc = Process()
+                    listProc.executableURL = URL(fileURLWithPath: blueutil)
+                    listProc.arguments = ["--paired"]
+                    let outPipe = Pipe()
+                    listProc.standardOutput = outPipe
+                    if (try? listProc.run()) != nil {
+                        listProc.waitUntilExit()
+                        let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                        for line in out.split(separator: "\n") {
+                            if line.localizedCaseInsensitiveContains("freeclip"),
+                               let addrRange = line.range(of: "address: ") {
+                                let after = line[addrRange.upperBound...]
+                                if let comma = after.firstIndex(of: ",") {
+                                    let mac = String(after[..<comma]).trimmingCharacters(in: .whitespaces)
+                                    let conn = Process()
+                                    conn.executableURL = URL(fileURLWithPath: blueutil)
+                                    conn.arguments = ["--connect", mac]
+                                    try? conn.run()
+                                    conn.waitUntilExit()
+                                    try? await Task.sleep(for: .seconds(3))
+                                    break
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                return (true, "bluetoothd restarted")
+            }.value
+
+            self.isResettingBluetooth = false
+            if result.ok {
+                ClipStageLog.shared.info(.spp, "bluetoothd reset complete; reconnecting FreeClip SPP")
+                self.statusMessage = "Reconnecting FreeClip…"
+                self.connectFreeClip()
+                if wasSpatial && self.isConnected {
+                    self.startSpatial()
+                }
+            } else {
+                ClipStageLog.shared.warn(.spp, "bluetoothd reset aborted: \(result.message)")
+                self.statusMessage = result.message
+            }
+            self.refreshDiagnostics()
+        }
     }
 
     func clearLogs() {
