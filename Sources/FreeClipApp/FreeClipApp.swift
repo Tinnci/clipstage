@@ -17,33 +17,69 @@ struct FreeClipSpatialApp: App {
     var body: some Scene {
         MenuBarExtra {
             ClipStagePopoverView(controller: controller)
-                .frame(width: 348)
+                .frame(width: 356)
         } label: {
-            Image(systemName: controller.spatialEnabled ? "spatial.audio" : "earbuds")
+            Image(systemName: menuBarSymbolName)
+                .symbolRenderingMode(.hierarchical)
         }
         .menuBarExtraStyle(.window)
     }
+
+    private var menuBarSymbolName: String {
+        if controller.staleChannelWarning {
+            return "earbuds.badge.exclamationmark"
+        }
+        return controller.spatialEnabled ? "spatial.audio" : "earbuds"
+    }
 }
 
-// MARK: - Main Popover
+private enum PopoverTab: String, CaseIterable, Identifiable {
+    case stage = "Stage"
+    case tuning = "Tuning"
+    case system = "System"
+    var id: String { rawValue }
+}
+
+// MARK: - Main Popover (macOS Control Center HIG style: compact, zero-bloat tabbed surface)
 
 private struct ClipStagePopoverView: View {
     @Bindable var controller: AppController
-    @State private var showAdvanced = false
-    @State private var showOTA = false
-    @State private var showLogs = false
+    @State private var activeTab: PopoverTab = .stage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             headerSection
             batteryCapsuleRow
-            soundstageRadarCard
-            controlsCard
-            diagnosticsSection
-            firmwareFooterSection
+
+            if controller.staleChannelWarning {
+                staleChannelBanner
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // Clean macOS segmented navigation keeps popover height compact & predictable
+            Picker("", selection: $activeTab) {
+                ForEach(PopoverTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            Group {
+                switch activeTab {
+                case .stage:  stageTabView
+                case .tuning: tuningTabView
+                case .system: systemTabView
+                }
+            }
+            .animation(.snappy(duration: 0.18), value: activeTab)
+
+            Divider().opacity(0.35)
+            footerBar
         }
         .padding(14)
         .background(.ultraThinMaterial)
+        .animation(.snappy(duration: 0.2), value: controller.staleChannelWarning)
     }
 
     // MARK: Header
@@ -84,28 +120,60 @@ private struct ClipStagePopoverView: View {
                 .overlay(Capsule().strokeBorder(statusPillStroke, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
-            .help(controller.isConnected ? "Click to disconnect SPP" : "Click to connect FreeClip SPP")
+            .help(controller.isConnected ? "Disconnect FreeClip SPP" : "Connect FreeClip SPP")
         }
     }
 
     private var statusDotColor: Color {
+        if controller.staleChannelWarning { return .orange }
         if !controller.isConnected { return .secondary }
-        return controller.wearState.anyInEar ? .green : .orange
+        return controller.wearState.anyInEar ? .green : .blue
     }
 
     private var statusPillText: String {
+        if controller.staleChannelWarning { return "SPP Stale" }
         if !controller.isConnected { return "Connect" }
         return controller.wearState.anyInEar ? "Connected · In Ear" : "Connected"
     }
 
     private var statusPillBg: Color {
+        if controller.staleChannelWarning { return Color.orange.opacity(0.16) }
         if !controller.isConnected { return Color.primary.opacity(0.06) }
-        return (controller.wearState.anyInEar ? Color.green : Color.orange).opacity(0.14)
+        return (controller.wearState.anyInEar ? Color.green : Color.blue).opacity(0.14)
     }
 
     private var statusPillStroke: Color {
+        if controller.staleChannelWarning { return Color.orange.opacity(0.45) }
         if !controller.isConnected { return Color.primary.opacity(0.12) }
-        return (controller.wearState.anyInEar ? Color.green : Color.orange).opacity(0.35)
+        return (controller.wearState.anyInEar ? Color.green : Color.blue).opacity(0.35)
+    }
+
+    // MARK: Stale SPP Recovery Banner
+
+    private var staleChannelBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.caption)
+            Text("SPP channel silent — reconnect earbuds or reset bluetoothd.")
+                .font(.caption2)
+                .foregroundStyle(.primary.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("Copy Fix") {
+                controller.copyBluetoothResetCommand()
+            }
+            .controlSize(.mini)
+            .buttonStyle(.bordered)
+            .help("Copy `sudo killall bluetoothd` to clipboard")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 0.75)
+        )
     }
 
     // MARK: Battery Capsules
@@ -118,146 +186,233 @@ private struct ClipStagePopoverView: View {
         }
     }
 
-    // MARK: 3D Soundstage Radar Card
+    // MARK: Tab 1 — Stage (Radar + Primary Toggles)
 
-    private var soundstageRadarCard: some View {
+    private var stageTabView: some View {
         VStack(spacing: 10) {
-            ZStack(alignment: .topTrailing) {
-                SoundstageRadarView(
-                    yawDeg: controller.pose.yaw,
-                    pitchDeg: controller.pose.pitch,
-                    active: controller.spatialEnabled && controller.headTrackingEnabled
-                )
-                .frame(height: 184)
-                .frame(maxWidth: .infinity)
+            // 3D Soundstage Radar Card
+            VStack(spacing: 10) {
+                ZStack(alignment: .topTrailing) {
+                    SoundstageRadarView(
+                        yawDeg: controller.pose.yaw,
+                        pitchDeg: controller.pose.pitch,
+                        active: controller.spatialEnabled && controller.headTrackingEnabled
+                    )
+                    .frame(height: 176)
+                    .frame(maxWidth: .infinity)
 
-                if controller.spatialEnabled {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(String(format: "%.0f Hz", controller.imuRateHz))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        Text(String(format: "%.0f dB", controller.peakDB))
-                            .font(.system(size: 10, design: .monospaced))
+                    if controller.spatialEnabled {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(String(format: "%.0f Hz", controller.imuRateHz))
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            Text(controller.imuAckStatus)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(6)
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(6)
                 }
-            }
 
-            HStack(alignment: .center, spacing: 14) {
-                PoseReadout(label: "Yaw", value: controller.pose.yaw)
-                PoseReadout(label: "Pitch", value: controller.pose.pitch)
-                PoseReadout(label: "Roll", value: controller.pose.roll)
-                Spacer()
-                Button {
-                    controller.recenterHeadPose()
-                } label: {
-                    Label("Recenter", systemImage: "safari")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.10), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75))
+                HStack(alignment: .center, spacing: 14) {
+                    PoseReadout(label: "Yaw", value: controller.pose.yaw)
+                    PoseReadout(label: "Pitch", value: controller.pose.pitch)
+                    PoseReadout(label: "Roll", value: controller.pose.roll)
+                    Spacer()
+                    Button {
+                        controller.recenterHeadPose()
+                    } label: {
+                        Label("Recenter", systemImage: "safari")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.10), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("r", modifiers: .command)
+                    .help("Recenter head orientation (⌘R)")
+                    .disabled(!controller.spatialEnabled || !controller.headTrackingEnabled)
+                    .opacity((!controller.spatialEnabled || !controller.headTrackingEnabled) ? 0.45 : 1.0)
                 }
-                .buttonStyle(.plain)
-                .disabled(!controller.spatialEnabled || !controller.headTrackingEnabled)
-                .opacity((!controller.spatialEnabled || !controller.headTrackingEnabled) ? 0.45 : 1.0)
             }
+            .padding(12)
+            .cardSurface()
+
+            // Primary Spatial Switches + Stereo Meter
+            VStack(spacing: 9) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Apple AUSpatialMixer")
+                            .font(.subheadline.weight(.medium))
+                        StereoLevelMeter(peakL: controller.peakL, peakR: controller.peakR, active: controller.spatialEnabled)
+                            .frame(width: 110, height: 6)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { controller.spatialEnabled },
+                        set: { $0 ? controller.startSpatial() : controller.stopSpatial() }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                Divider().opacity(0.35)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("32 Hz Head Tracking")
+                            .font(.subheadline.weight(.medium))
+                        Text("FreeClip SPP 2B 59 · AAM16")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { controller.headTrackingEnabled },
+                        set: { controller.setHeadTracking($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+            }
+            .padding(12)
+            .cardSurface()
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-        )
     }
 
-    // MARK: Controls Card
+    // MARK: Tab 2 — Tuning (HRTF, Reverb, SLERP, Axes)
 
-    private var controlsCard: some View {
+    private var tuningTabView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(
-                get: { controller.spatialEnabled },
-                set: { $0 ? controller.startSpatial() : controller.stopSpatial() }
-            )) {
-                Text("Apple AUSpatialMixer")
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Spatial Renderer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Picker("", selection: $controller.algorithm) {
+                    Text("HRTF HQ").tag(SpatAlgorithm.hrtfHQ)
+                    Text("HRTF").tag(SpatAlgorithm.hrtf)
+                    Text("Auto").tag(SpatAlgorithm.useOutputType)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+
+                Toggle("Room Reverb", isOn: $controller.reverbEnabled)
                     .font(.subheadline)
-            }
-            .toggleStyle(.switch)
+                    .toggleStyle(.switch)
 
-            Divider().opacity(0.4)
-
-            Toggle(isOn: Binding(
-                get: { controller.headTrackingEnabled },
-                set: { controller.setHeadTracking($0) }
-            )) {
-                Text("32 Hz Head Tracking")
-                    .font(.subheadline)
-            }
-            .toggleStyle(.switch)
-
-            Picker("", selection: $controller.algorithm) {
-                Text("HRTF HQ").tag(SpatAlgorithm.hrtfHQ)
-                Text("HRTF").tag(SpatAlgorithm.hrtf)
-                Text("Auto").tag(SpatAlgorithm.useOutputType)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-
-            HStack(spacing: 10) {
-                Text("Room Reverb")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 82, alignment: .leading)
-                Slider(value: $controller.reverbBlend, in: 0...50)
-                    .controlSize(.small)
-                Text("\(Int(controller.reverbBlend))%")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, alignment: .trailing)
-            }
-
-            HStack(spacing: 10) {
-                Text("SLERP")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 82, alignment: .leading)
-                Slider(value: $controller.smoothingAlpha, in: 0.1...1.0)
-                    .controlSize(.small)
-                Text(String(format: "%.2f", controller.smoothingAlpha))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, alignment: .trailing)
-            }
-
-            DisclosureGroup("Axis & Wear Options", isExpanded: $showAdvanced) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        Toggle("Inv Yaw", isOn: $controller.invertYaw).toggleStyle(.checkbox)
-                        Toggle("Inv Pitch", isOn: $controller.invertPitch).toggleStyle(.checkbox)
-                        Toggle("Inv Roll", isOn: $controller.invertRoll).toggleStyle(.checkbox)
+                if controller.reverbEnabled {
+                    HStack(spacing: 10) {
+                        Text("Blend")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .leading)
+                        Slider(value: $controller.reverbBlend, in: 0...50)
+                            .controlSize(.small)
+                        Text("\(Int(controller.reverbBlend))%")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, alignment: .trailing)
                     }
-                    Toggle("Auto-pause IMU when removed", isOn: $controller.autoPauseWhenRemoved)
-                        .toggleStyle(.checkbox)
+
+                    Picker("Room", selection: $controller.roomType) {
+                        Text("Small").tag(ReverbRoomType.small)
+                        Text("Medium").tag(ReverbRoomType.medium)
+                        Text("Large").tag(ReverbRoomType.large)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .padding(12)
+            .cardSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("IMU & Head Pose")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset") { controller.resetTuningDefaults() }
+                        .controlSize(.mini)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    Text("SLERP")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 56, alignment: .leading)
+                    Slider(value: $controller.smoothingAlpha, in: 0.1...1.0)
+                        .controlSize(.small)
+                    Text(String(format: "%.2f", controller.smoothingAlpha))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, alignment: .trailing)
+                }
+
+                HStack(spacing: 12) {
+                    Toggle("Inv Yaw", isOn: $controller.invertYaw).toggleStyle(.checkbox)
+                    Toggle("Inv Pitch", isOn: $controller.invertPitch).toggleStyle(.checkbox)
+                    Toggle("Inv Roll", isOn: $controller.invertRoll).toggleStyle(.checkbox)
                 }
                 .font(.caption)
-                .padding(.top, 4)
+
+                Toggle("Auto-pause IMU when removed", isOn: $controller.autoPauseWhenRemoved)
+                    .font(.caption)
+                    .toggleStyle(.checkbox)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .padding(12)
+            .cardSurface()
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-        )
     }
 
-    // MARK: Diagnostics & Observability
+    // MARK: Tab 3 — System (Firmware HOTA + Observability Logs + Login Item)
 
-    private var diagnosticsSection: some View {
-        DisclosureGroup(isExpanded: $showLogs) {
+    private var systemTabView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Firmware HOTA Card
             VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Firmware HOTA")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(shortFirmwareLabel)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(controller.otaChecking ? "Checking…" : "Check") {
+                        controller.checkOTAVersions()
+                    }
+                    .controlSize(.small)
+                    .disabled(controller.otaChecking)
+                }
+
+                if let err = controller.otaError {
+                    Text(err).font(.caption2).foregroundStyle(.red)
+                }
+                if !controller.otaVersions.isEmpty {
+                    Divider().opacity(0.3)
+                    ForEach(controller.otaVersions.prefix(4)) { comp in
+                        HStack {
+                            Text(comp.version)
+                                .font(.system(size: 10, design: .monospaced))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(String(comp.createTime.prefix(10)))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(11)
+            .cardSurface()
+
+            // Live Diagnostics & Logs Card
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Text(String(format: "dt %.1fms", controller.transportMetrics.avgSampleIntervalMs))
                     Text("gaps \(controller.transportMetrics.imuSeqGaps)")
@@ -273,7 +428,7 @@ private struct ClipStagePopoverView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(controller.recentLogs.suffix(30).reversed()) { entry in
+                        ForEach(controller.recentLogs.suffix(35).reversed()) { entry in
                             Text(entry.formattedLine)
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .foregroundStyle(logColor(entry.level))
@@ -282,44 +437,67 @@ private struct ClipStagePopoverView: View {
                         }
                     }
                 }
-                .frame(height: 92)
+                .frame(height: 106)
                 .padding(6)
-                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+                .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
 
                 HStack(spacing: 8) {
                     Button("Copy Logs") { controller.copyLogsToClipboard() }
                         .controlSize(.mini)
-                    Button("Refresh") { controller.refreshDiagnostics() }
-                        .controlSize(.mini)
                     Button("Clear") { controller.clearLogs() }
                         .controlSize(.mini)
                     Spacer()
-                    Text("OSLog · JSONL")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    Toggle("Launch at Login", isOn: Binding(
+                        get: { controller.launchAtLogin },
+                        set: { controller.setLaunchAtLogin($0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.caption2)
                 }
             }
-            .padding(.top, 6)
-        } label: {
-            HStack {
-                Text("Diagnostics & Logs")
-                    .font(.caption.weight(.medium))
-                Spacer()
-                Text("\(controller.transportMetrics.framesValid) frames")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            .padding(11)
+            .cardSurface()
+        }
+        .onAppear { controller.refreshDiagnostics() }
+    }
+
+    // MARK: Footer
+
+    private var footerBar: some View {
+        HStack(spacing: 8) {
+            Text(controller.statusMessage)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            Button {
+                controller.refreshDeviceMetadata()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.caption2)
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(!controller.isConnected)
+            .help("Refresh FreeClip battery & device info")
+
+            Button("Quit") {
+                controller.stopSpatial()
+                controller.disconnectFreeClip()
+                NSApplication.shared.terminate(nil)
+            }
+            .buttonStyle(.plain)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .keyboardShortcut("q", modifiers: .command)
         }
-        .onChange(of: showLogs) { _, open in
-            if open { controller.refreshDiagnostics() }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
-        )
+        .padding(.horizontal, 2)
+    }
+
+    private var shortFirmwareLabel: String {
+        let fw = controller.deviceInfo.firmwareVersion
+        if fw.isEmpty { return "BTFT0017 · Not queried" }
+        return fw.replacingOccurrences(of: "HarmonyOS ", with: "v")
     }
 
     private func logColor(_ level: ClipLogLevel) -> Color {
@@ -330,97 +508,54 @@ private struct ClipStagePopoverView: View {
         case .error:   return .red
         }
     }
+}
 
-    // MARK: Firmware Footer
+// MARK: - View Modifiers & Subviews
 
-    private var firmwareFooterSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        showOTA.toggle()
-                    }
-                    if showOTA && controller.otaVersions.isEmpty {
-                        controller.checkOTAVersions()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("Firmware HOTA")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(shortFirmwareLabel)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Image(systemName: showOTA ? "chevron.up.circle.fill" : "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-
-            if showOTA {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Button(controller.otaChecking ? "Checking…" : "Refresh HOTA") {
-                            controller.checkOTAVersions()
-                        }
-                        .controlSize(.mini)
-                        .disabled(controller.otaChecking)
-                        Spacer()
-                        if !controller.otaVersions.isEmpty {
-                            Text("\(controller.otaVersions.count) releases")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let err = controller.otaError {
-                        Text(err).font(.caption2).foregroundStyle(.red)
-                    }
-                    ForEach(controller.otaVersions.prefix(5)) { comp in
-                        HStack {
-                            Text(comp.version)
-                                .font(.system(size: 10, design: .monospaced))
-                                .lineLimit(1)
-                            Spacer()
-                            Text(String(comp.createTime.prefix(10)))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(8)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            HStack {
-                Text(controller.statusMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                Spacer()
-                Button("Quit") {
-                    controller.stopSpatial()
-                    controller.disconnectFreeClip()
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonStyle(.plain)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private var shortFirmwareLabel: String {
-        let fw = controller.deviceInfo.firmwareVersion
-        if fw.isEmpty { return "Check HOTA" }
-        return fw.replacingOccurrences(of: "HarmonyOS ", with: "v")
+private extension View {
+    func cardSurface() -> some View {
+        self
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+            )
     }
 }
 
-// MARK: - Subviews
+private struct StereoLevelMeter: View {
+    let peakL: Float
+    let peakR: Float
+    let active: Bool
+
+    var body: some View {
+        VStack(spacing: 2) {
+            meterRow(level: active ? peakL : 0)
+            meterRow(level: active ? peakR : 0)
+        }
+    }
+
+    private func meterRow(level: Float) -> some View {
+        GeometryReader { geo in
+            let norm = CGFloat(min(1.0, max(0.0, pow(Double(level), 0.45))))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.10))
+                if norm > 0.01 {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.green, .cyan, .orange],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(3, geo.size.width * norm))
+                }
+            }
+        }
+        .frame(height: 2.2)
+    }
+}
 
 private struct FreeClipEmblemView: View {
     let active: Bool
@@ -442,7 +577,6 @@ private struct FreeClipEmblemView: View {
                         .strokeBorder(Color.white.opacity(active ? 0.22 : 0.10), lineWidth: 0.8)
                 )
 
-            // Stylized C-bridge silhouette
             Canvas { ctx, size in
                 let w = size.width
                 let h = size.height
@@ -553,14 +687,12 @@ private struct SoundstageRadarView: View {
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let outerR = min(size.width, size.height) * 0.39
 
-            // Concentric guide rings
             for factor in [1.0, 0.68, 0.36] {
                 let r = outerR * factor
                 let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
                 ctx.stroke(ring, with: .color(.primary.opacity(factor == 1.0 ? 0.24 : 0.12)), lineWidth: factor == 1.0 ? 1.2 : 0.8)
             }
 
-            // Crosshair
             var cross = Path()
             cross.move(to: CGPoint(x: center.x - outerR, y: center.y))
             cross.addLine(to: CGPoint(x: center.x + outerR, y: center.y))
@@ -568,7 +700,6 @@ private struct SoundstageRadarView: View {
             cross.addLine(to: CGPoint(x: center.x, y: center.y + outerR))
             ctx.stroke(cross, with: .color(.primary.opacity(0.09)), lineWidth: 0.8)
 
-            // 72 degree ticks around perimeter
             for i in 0..<72 {
                 let angle = Double(i) * 5.0 * .pi / 180.0
                 let major = (i % 6 == 0)
@@ -580,7 +711,6 @@ private struct SoundstageRadarView: View {
                 ctx.stroke(tick, with: .color(.primary.opacity(major ? 0.32 : 0.14)), lineWidth: major ? 1.1 : 0.7)
             }
 
-            // Cardinal labels N / E / S / W
             let labels: [(String, CGPoint)] = [
                 ("N", CGPoint(x: center.x, y: center.y - outerR - 15)),
                 ("S", CGPoint(x: center.x, y: center.y + outerR + 15)),
@@ -594,7 +724,6 @@ private struct SoundstageRadarView: View {
                 )
             }
 
-            // Directional luminous sound cone (rotates with yaw)
             let headingDeg = Double(-yawDeg - 90)
             let spread = 16.0
             let coneR = outerR + 3
@@ -622,13 +751,11 @@ private struct SoundstageRadarView: View {
             )
             ctx.stroke(cone, with: .color(coneColor.opacity(active ? 0.55 : 0.18)), lineWidth: 0.9)
 
-            // Center listener head silhouette
             let headR: CGFloat = 9.5
             let head = Path(ellipseIn: CGRect(x: center.x - headR, y: center.y - headR, width: headR * 2, height: headR * 2))
             ctx.fill(head, with: .color(Color(nsColor: .windowBackgroundColor).opacity(0.9)))
             ctx.stroke(head, with: .color(.primary.opacity(0.7)), lineWidth: 1.4)
 
-            // Pitch indicator dot inside head circle
             let py = max(-headR + 3, min(headR - 3, CGFloat(-pitchDeg / 90.0) * (headR - 3)))
             let pDot = Path(ellipseIn: CGRect(x: center.x - 2.2, y: center.y + py - 2.2, width: 4.4, height: 4.4))
             ctx.fill(pDot, with: .color(active ? .cyan : .secondary))
