@@ -12,6 +12,9 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$ROOT/.build/release/FreeClipSpatial" "$APP_DIR/Contents/MacOS/FreeClipSpatial"
 chmod +x "$APP_DIR/Contents/MacOS/FreeClipSpatial"
+if [ -f "$ROOT/assets/AppIcon.icns" ]; then
+    cp "$ROOT/assets/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+fi
 
 cat << 'PLIST' > "$APP_DIR/Contents/Info.plist"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -22,6 +25,8 @@ cat << 'PLIST' > "$APP_DIR/Contents/Info.plist"
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>FreeClipSpatial</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.tinnci.freeclip-spatial</string>
     <key>CFBundleInfoDictionaryVersion</key>

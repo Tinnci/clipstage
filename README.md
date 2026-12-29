@@ -1,6 +1,16 @@
-# FreeClipSpatial
+<p align="center">
+  <img src="assets/AppIcon.png" width="128" alt="ClipStage Icon" />
+</p>
 
-Native macOS (Apple Silicon / macOS 15+) **Apple Spatial Audio + 32 Hz Head Tracking** suite purpose-built for **HUAWEI FreeClip (1st Gen, `BTFT0017` / `00014B`)**.
+<h1 align="center">ClipStage</h1>
+
+<p align="center">
+  Native macOS (Apple Silicon / macOS 15+) <strong>Apple Spatial Audio + 32 Hz Head Tracking</strong> suite purpose-built for <strong>HUAWEI FreeClip (1st Gen, <code>BTFT0017</code> / <code>00014B</code>)</strong>.
+</p>
+
+<p align="center">
+  <img src="assets/ui-preview.jpg" width="380" alt="ClipStage MenuBarExtra UI" />
+</p>
 
 Pure **Swift 6** (`SwiftPM`), zero third-party package dependencies, zero virtual audio driver required (uses macOS `AudioHardwareCreateProcessTap` + Apple `AUSpatialMixer`).
 
