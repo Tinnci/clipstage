@@ -115,6 +115,7 @@ final class AppController {
     private let otaClient = FreeClipOTAClient()
     private var bridge: SPPDelegateBridge?
     private var telemetryTimer: Timer?
+    private var telemetryTickCount = 0
     private var sampleWindowCount = 0
     private var lastRateCheck = ProcessInfo.processInfo.systemUptime
 
@@ -384,6 +385,18 @@ final class AppController {
                 let pk = max(s.peakL, s.peakR)
                 self.peakDB = pk > 0 ? 20.0 * log10(Double(pk)) : -120.0
                 self.ringFill = s.ringFill
+                self.telemetryTickCount += 1
+                if self.telemetryTickCount % 12 == 0 { // every 3 seconds
+                    ClipStageLog.shared.info(
+                        .spatial,
+                        String(format: "Telemetry: cap=%llu play=%llu peak=%.1fdB imu=%llu(%.1fHz) ypr=(%+.1f,%+.1f,%+.1f)",
+                               s.totalCaptured, s.totalPlayed, self.peakDB, m.imuSamples, self.imuRateHz,
+                               self.pose.yaw, self.pose.pitch, self.pose.roll)
+                    )
+                    if s.totalCaptured == 0 {
+                        ClipStageLog.shared.warn(.spatial, "captured==0: grant System Audio Recording permission to FreeClipSpatial in System Settings -> Privacy & Security")
+                    }
+                }
             }
         }
     }

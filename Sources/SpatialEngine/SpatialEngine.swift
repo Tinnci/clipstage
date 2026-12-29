@@ -735,10 +735,48 @@ public final class SpatialEngine: @unchecked Sendable {
         }
     }
 
-    /// Drive AUSpatialMixer's global head-orientation parameters directly (in degrees)
-    /// from an external IMU/head-tracker (e.g. Huawei FreeClip/FreeBuds SPP 2B 59).
+    /// Drive AUSpatialMixer's head orientation directly (in degrees) from an external
+    /// IMU/head-tracker (e.g. Huawei FreeClip/FreeBuds SPP 2B 59).
+    /// Rotates virtual speaker azimuth/elevation directly on Input buses (guaranteed to work
+    /// even when OS AirPods head-tracking property 3111 is disabled) AND sets Global 19/20/21.
     public func setHeadPose(yaw: Float, pitch: Float, roll: Float) {
         guard let mixer = ctx?.spatialMixer else { return }
+
+        func wrapAzimuth(_ deg: Float) -> Float {
+            var a = deg.truncatingRemainder(dividingBy: 360.0)
+            if a > 180.0 { a -= 360.0 }
+            if a < -180.0 { a += 360.0 }
+            return a
+        }
+        func clampElevation(_ deg: Float) -> Float {
+            min(90.0, max(-90.0, deg))
+        }
+
+        // Listener turns right (+yaw) -> soundstage appears to rotate left (-yaw)
+        let stageAz = config.azimuth - yaw
+        let stageEl = clampElevation(config.elevation - pitch)
+
+        if activeSourceMode.isDualPoint {
+            let spread = config.stereoWidth
+            AudioUnitSetParameter(mixer, kParamAzimuth,   kAudioUnitScope_Input, 0, wrapAzimuth(stageAz - spread), 0)
+            AudioUnitSetParameter(mixer, kParamAzimuth,   kAudioUnitScope_Input, 1, wrapAzimuth(stageAz + spread), 0)
+            AudioUnitSetParameter(mixer, kParamElevation, kAudioUnitScope_Input, 0, stageEl, 0)
+            AudioUnitSetParameter(mixer, kParamElevation, kAudioUnitScope_Input, 1, stageEl, 0)
+        } else if activeSourceMode.isSurround {
+            var b = 0
+            for ch in 0..<kAtmos714Channels {
+                if ch == kAtmos714LFEChannel { continue }
+                let e = AudioUnitElement(b)
+                AudioUnitSetParameter(mixer, kParamAzimuth,   kAudioUnitScope_Input, e, wrapAzimuth(kAtmos714Azimuth[b] + stageAz), 0)
+                AudioUnitSetParameter(mixer, kParamElevation, kAudioUnitScope_Input, e, clampElevation(kAtmos714Elevation[b] + stageEl), 0)
+                b += 1
+            }
+        } else {
+            AudioUnitSetParameter(mixer, kParamAzimuth,   kAudioUnitScope_Input, 0, wrapAzimuth(stageAz), 0)
+            AudioUnitSetParameter(mixer, kParamElevation, kAudioUnitScope_Input, 0, stageEl, 0)
+        }
+
+        // Also update Global head orientation params (19/20/21) for bed modes
         AudioUnitSetParameter(mixer, 19, kAudioUnitScope_Global, 0, yaw, 0)
         AudioUnitSetParameter(mixer, 20, kAudioUnitScope_Global, 0, pitch, 0)
         AudioUnitSetParameter(mixer, 21, kAudioUnitScope_Global, 0, roll, 0)
