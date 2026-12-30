@@ -96,10 +96,13 @@ public final class FreeClipSession: @unchecked Sendable {
         if tcgetattr(descriptor, &tio) == 0 {
             tio.c_iflag = 0
             tio.c_oflag = 0
-            tio.c_cflag = tcflag_t(CS8 | CREAD | CLOCAL)
+            tio.c_cflag = tcflag_t(CS8 | CREAD | CLOCAL | HUPCL)
             tio.c_lflag = 0
             tcsetattr(descriptor, TCSANOW, &tio)
         }
+        tcflush(descriptor, TCIOFLUSH)
+        // Assert DTR on open (macOS <sys/ttycom.h>: TIOCSDTR = _IO('t', 121))
+        _ = ioctl(descriptor, 0x20007479)
 
         queue.sync {
             self.cleanupLocked()
@@ -120,6 +123,9 @@ public final class FreeClipSession: @unchecked Sendable {
                 self?.handleReadableLocked()
             }
             src.setCancelHandler { [descriptor] in
+                tcflush(descriptor, TCIOFLUSH)
+                // Drop DTR before closing so IOBluetoothSerialClient sends RFCOMM DISC cleanly (TIOCCDTR = _IO('t', 120))
+                _ = ioctl(descriptor, 0x20007478)
                 close(descriptor)
             }
             self.readSource = src
@@ -212,6 +218,8 @@ public final class FreeClipSession: @unchecked Sendable {
             src.cancel()
             readSource = nil
         } else if fd >= 0 {
+            tcflush(fd, TCIOFLUSH)
+            _ = ioctl(fd, 0x20007478)
             close(fd)
         }
         fd = -1

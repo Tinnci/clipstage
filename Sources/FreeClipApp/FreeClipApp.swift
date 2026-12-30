@@ -155,19 +155,25 @@ private struct ClipStagePopoverView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .font(.caption)
-            Text("SPP channel silent — reconnect earbuds or reset bluetoothd.")
+            Text("SPP channel silent — reconnect FreeClip or reset BT.")
                 .font(.caption2)
                 .foregroundStyle(.primary.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(controller.isResettingBluetooth ? "Resetting…" : "Reset BT") {
-                controller.resetBluetoothDaemon()
+            Button(controller.isResettingBluetooth ? "Resetting…" : "Reset SPP") {
+                controller.resetSPPConnection()
             }
             .controlSize(.mini)
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .disabled(controller.isResettingBluetooth)
-            .help("Restart macOS bluetoothd and reconnect FreeClip")
+            .help("Reconnect only FreeClip via IOBluetooth (no password)")
+            Button("BTd") {
+                controller.resetBluetoothDaemon()
+            }
+            .controlSize(.mini)
+            .disabled(controller.isResettingBluetooth)
+            .help("Hard fallback: restart macOS bluetoothd (requires admin password)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -444,16 +450,23 @@ private struct ClipStagePopoverView: View {
                 .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
 
                 HStack(spacing: 6) {
-                    Button("Copy Logs") { controller.copyLogsToClipboard() }
+                    Button("Copy") { controller.copyLogsToClipboard() }
                         .controlSize(.mini)
+                        .help("Copy diagnostic logs to clipboard")
                     Button("Clear") { controller.clearLogs() }
                         .controlSize(.mini)
-                    Button(controller.isResettingBluetooth ? "Resetting…" : "Reset BT") {
+                    Button(controller.isResettingBluetooth ? "Resetting…" : "Reset SPP") {
+                        controller.resetSPPConnection()
+                    }
+                    .controlSize(.mini)
+                    .disabled(controller.isResettingBluetooth)
+                    .help("Disconnect & reconnect only FreeClip via IOBluetooth (no password)")
+                    Button("Reset BTd") {
                         controller.resetBluetoothDaemon()
                     }
                     .controlSize(.mini)
                     .disabled(controller.isResettingBluetooth)
-                    .help("Restart macOS bluetoothd and reconnect FreeClip")
+                    .help("Hard fallback: restart macOS bluetoothd (requires admin password)")
                     Spacer()
                     Toggle("Login", isOn: Binding(
                         get: { controller.launchAtLogin },

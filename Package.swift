@@ -48,6 +48,7 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
+                .linkedFramework("IOBluetooth"),
                 .linkedFramework("ServiceManagement"),
             ]
         ),
