@@ -24,7 +24,10 @@ let package = Package(
         ),
         .target(
             name: "FreeClipSPP",
-            path: "Sources/FreeClipSPP"
+            path: "Sources/FreeClipSPP",
+            linkerSettings: [
+                .linkedFramework("IOBluetooth"),
+            ]
         ),
         .target(
             name: "FreeClipOTA",

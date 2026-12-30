@@ -15,6 +15,7 @@ func printUsage() {
       freeclip-cli imu [--seconds 10] [--record FILE] [--port PATH]
       freeclip-cli spatial [--algo hrtfhq|hrtf|auto] [--reverb 18] [--seconds 0] [--port PATH]
       freeclip-cli ota [--model BTFT0017] [--all] [--version SUBSTR] [--download DIR]
+      freeclip-cli reset-spp [--hard]
     """)
 }
 
@@ -138,7 +139,24 @@ case "spatial":
     switch algoStr {
     case "hrtf": cfg.algorithm = .hrtf
     case "auto": cfg.algorithm = .useOutputType
-    default:     cfg.algorithm = .hrtfHQ
+    case "reset-spp":
+    let hard = args.contains("--hard")
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached {
+        let res: FreeClipBluetoothRecovery.Result
+        if hard {
+            print("Restarting macOS bluetoothd (admin authorization required)...")
+            res = await FreeClipBluetoothRecovery.restartBluetoothDaemon()
+        } else {
+            print("Reconnecting FreeClip via native IOBluetooth (passwordless)...")
+            res = await FreeClipBluetoothRecovery.reconnectFreeClip()
+        }
+        print("\(res.ok ? "OK" : "FAILED"): \(res.message)")
+        sem.signal()
+    }
+    sem.wait()
+
+default:     cfg.algorithm = .hrtfHQ
     }
 
     let engine = SpatialEngine()
@@ -214,6 +232,23 @@ case "ota":
         } catch {
             fputs("OTA error: \(error.localizedDescription)\n", stderr)
         }
+    }
+    sem.wait()
+
+case "reset-spp":
+    let hard = args.contains("--hard")
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached {
+        let res: FreeClipBluetoothRecovery.Result
+        if hard {
+            print("Restarting macOS bluetoothd (admin authorization required)...")
+            res = await FreeClipBluetoothRecovery.restartBluetoothDaemon()
+        } else {
+            print("Reconnecting FreeClip via native IOBluetooth (passwordless)...")
+            res = await FreeClipBluetoothRecovery.reconnectFreeClip()
+        }
+        print("\(res.ok ? "OK" : "FAILED"): \(res.message)")
+        sem.signal()
     }
     sem.wait()
 

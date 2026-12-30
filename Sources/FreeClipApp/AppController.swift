@@ -3,7 +3,6 @@ import CoreAudio
 import Foundation
 import FreeClipOTA
 import FreeClipSPP
-import IOBluetooth
 import Observation
 import ServiceManagement
 import SpatialEngine
@@ -205,28 +204,8 @@ final class AppController {
         ClipStageLog.shared.info(.spp, "Starting passwordless single-device BT reconnect for FreeClip")
 
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (ok: Bool, message: String) in
-                guard let device = Self.findPairedFreeClipDevice() else {
-                    return (false, "No paired FreeClip found in IOBluetooth")
-                }
-                let devName = device.name ?? device.addressString ?? "FreeClip"
-                if device.isConnected() {
-                    let closeRc = device.closeConnection()
-                    ClipStageLog.shared.info(.spp, "IOBluetooth closeConnection(\(devName)) rc=\(closeRc)")
-                    try? await Task.sleep(for: .milliseconds(1800))
-                }
-                var openRc = device.openConnection()
-                if openRc != kIOReturnSuccess {
-                    try? await Task.sleep(for: .milliseconds(800))
-                    openRc = device.openConnection()
-                }
-                ClipStageLog.shared.info(.spp, "IOBluetooth openConnection(\(devName)) rc=\(openRc)")
-                guard openRc == kIOReturnSuccess else {
-                    return (false, "IOBluetooth reconnect failed (rc=\(openRc))")
-                }
-                // Wait briefly for /dev/cu.HUAWEIFreeClip & A2DP endpoints to settle
-                try? await Task.sleep(for: .milliseconds(2500))
-                return (true, "Reconnected \(devName)")
+            let result = await Task.detached(priority: .userInitiated) {
+                await FreeClipBluetoothRecovery.reconnectFreeClip()
             }.value
 
             self.isResettingBluetooth = false
@@ -259,39 +238,8 @@ final class AppController {
         ClipStageLog.shared.warn(.spp, "User requested bluetoothd reset via macOS admin dialog")
 
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (ok: Bool, message: String) in
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                proc.arguments = [
-                    "-e",
-                    "do shell script \"killall bluetoothd\" with administrator privileges",
-                ]
-                let errPipe = Pipe()
-                proc.standardError = errPipe
-                do {
-                    try proc.run()
-                    proc.waitUntilExit()
-                } catch {
-                    return (false, "Failed to invoke osascript: \(error.localizedDescription)")
-                }
-                guard proc.terminationStatus == 0 else {
-                    let errText = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (false, errText.isEmpty ? "Authorization cancelled" : errText)
-                }
-
-                // Wait for launchd to respawn bluetoothd
-                try? await Task.sleep(for: .seconds(4))
-
-                // Reconnect paired FreeClip natively via IOBluetooth
-                if let device = Self.findPairedFreeClipDevice() {
-                    let rc = device.openConnection()
-                    ClipStageLog.shared.info(.spp, "Post-bluetoothd IOBluetooth openConnection rc=\(rc)")
-                    try? await Task.sleep(for: .seconds(3))
-                } else {
-                    try? await Task.sleep(for: .seconds(3))
-                }
-                return (true, "bluetoothd restarted")
+            let result = await Task.detached(priority: .userInitiated) {
+                await FreeClipBluetoothRecovery.restartBluetoothDaemon()
             }.value
 
             self.isResettingBluetooth = false
@@ -307,16 +255,6 @@ final class AppController {
                 self.statusMessage = result.message
             }
             self.refreshDiagnostics()
-        }
-    }
-
-    nonisolated private static func findPairedFreeClipDevice() -> IOBluetoothDevice? {
-        guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] else {
-            return nil
-        }
-        return paired.first { dev in
-            let name = (dev.name ?? "").lowercased()
-            return name.contains("freeclip") || name.contains("freebuds") || name.contains("huawei")
         }
     }
 
@@ -336,6 +274,13 @@ final class AppController {
 
     func connectFreeClip() {
         staleChannelWarning = false
+        if FreeClipBluetoothRecovery.isFreeClipBluetoothConnected() == false {
+            isConnected = false
+            statusMessage = "FreeClip not connected (in case?)"
+            ClipStageLog.shared.info(.spp, "Skipped opening /dev/cu.* — FreeClip is paired but Bluetooth is not connected")
+            refreshDiagnostics()
+            return
+        }
         do {
             try spp.connect(nameFilter: "FreeClip")
             isConnected = true
